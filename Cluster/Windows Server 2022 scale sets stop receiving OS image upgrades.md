@@ -233,7 +233,48 @@ Do not patch the nodes with in-VM Windows Update instead. See [Patch the Windows
 
 ### Service Fabric managed clusters
 
-The scale set commands above do not apply. Do not change the backing scale set of a managed cluster; manual changes to its resources are not supported. Change the image on the node type resource (`vmImageOffer`) through the portal, a template or the API, as described in [Service Fabric managed cluster node types](https://learn.microsoft.com/azure/service-fabric/how-to-managed-cluster-modify-node-type#modify-the-os-sku-for-a-node-type) and [How to Configure Service Fabric Managed Cluster Automatic OS Image Upgrade](../Deployment/How%20to%20Configure%20Service%20Fabric%20Managed%20Cluster%20Automatic%20OS%20Image%20Upgrade.md). The .NET 6 warning applies to managed clusters as well.
+The scale set commands above do not apply. Do not change the backing scale set of a managed cluster; manual changes to its resources are not supported. Change `vmImageOffer` on the node type resource. The managed cluster provider then reimages the node type one upgrade domain at a time. The .NET 6 warning applies to managed clusters as well.
+
+`az sf managed-node-type update` and the named parameters of `Set-AzServiceFabricManagedNodeType` do not include the image properties. Use one of the following for each node type.
+
+PowerShell, passing the modified node type object:
+
+```powershell
+$resourceGroupName = '<resource group name>'
+$clusterName = '<cluster name>'
+$nodeTypeName = '<node type name>'
+Import-Module -Name Az.ServiceFabric
+
+$nodeType = Get-AzServiceFabricManagedNodeType -ResourceGroupName $resourceGroupName -ClusterName $clusterName -Name $nodeTypeName
+$nodeType | Select-Object Name, VMImagePublisher, VMImageOffer, VMImageSku, VMImageVersion
+$nodeType.VMImageOffer = 'windowsserver2022'
+Set-AzServiceFabricManagedNodeType -InputObject $nodeType -Verbose
+```
+
+Azure CLI, updating the node type resource:
+
+```azurecli
+az resource update --ids "/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ServiceFabric/managedClusters/<cluster-name>/nodeTypes/<node-type-name>" --api-version 2024-04-01 --set properties.vmImageOffer=windowsserver2022
+```
+
+ARM template or Bicep: set `vmImageOffer` to `windowsserver2022` on each `Microsoft.ServiceFabric/managedClusters/nodeTypes` resource and redeploy. Do this even if you used a command, or the next deployment sets the offer back.
+
+```json
+"vmImagePublisher": "MicrosoftWindowsServer",
+"vmImageOffer": "windowsserver2022",
+"vmImageSku": "2022-Datacenter",
+"vmImageVersion": "latest"
+```
+
+Portal: open the managed cluster, select **Node types**, select the node type, and change **OS Image**.
+
+Check progress on the node type. `provisioningState` shows `Updating` during the change and `Succeeded` when it is complete.
+
+```azurecli
+az resource show --ids "/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ServiceFabric/managedClusters/<cluster-name>/nodeTypes/<node-type-name>" --api-version 2024-04-01 --query "{offer:properties.vmImageOffer, sku:properties.vmImageSku, version:properties.vmImageVersion, state:properties.provisioningState}"
+```
+
+See [Service Fabric managed cluster node types](https://learn.microsoft.com/azure/service-fabric/how-to-managed-cluster-modify-node-type#modify-the-os-sku-for-a-node-type) and [How to Configure Service Fabric Managed Cluster Automatic OS Image Upgrade](../Deployment/How%20to%20Configure%20Service%20Fabric%20Managed%20Cluster%20Automatic%20OS%20Image%20Upgrade.md).
 
 ## Validation
 
