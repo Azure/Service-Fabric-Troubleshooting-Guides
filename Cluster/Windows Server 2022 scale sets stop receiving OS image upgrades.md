@@ -60,26 +60,29 @@ If nobody on your team saw it, check who holds those roles on the subscription. 
 
 ## Confirm that this TSG applies
 
-Check the image reference of the scale set. For a Service Fabric classic cluster, the scale set is the node type.
+The commands in this TSG use Azure PowerShell and these variables:
 
 ```powershell
-(Get-AzVmss -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName).VirtualMachineProfile.StorageProfile.ImageReference
+$resourceGroupName = '<resource group name>'
+$scaleSetName = '<scale set name>'   # for a Service Fabric classic cluster, the node type name
+$location = '<region>'
 ```
 
-```azurecli
-az vmss show --resource-group <resource-group> --name <scale-set-name> --query "virtualMachineProfile.storageProfile.imageReference"
+Check the image reference of the scale set.
+
+```powershell
+(Get-AzVmss -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName).VirtualMachineProfile.StorageProfile.ImageReference |
+    Format-List Publisher, Offer, Sku, Version
 ```
 
-```json
-{
-  "offer": "WindowsServer",
-  "publisher": "MicrosoftWindowsServer",
-  "sku": "2022-datacenter",
-  "version": "latest"
-}
+```text
+Publisher : MicrosoftWindowsServer
+Offer     : WindowsServer
+Sku       : 2022-datacenter
+Version   : latest
 ```
 
-This TSG applies if `offer` is `WindowsServer` and `sku` starts with `2022-`.
+This TSG applies if `Offer` is `WindowsServer` and `Sku` starts with `2022-`.
 
 In the Azure portal, open the scale set, select **JSON View** on the **Overview** page, and find `virtualMachineProfile.storageProfile.imageReference`.
 
@@ -95,29 +98,26 @@ resources
 
 ### Service Fabric managed clusters
 
-For a managed cluster, check the node type resource, not the backing scale set. A node type with `vmImageOffer` `WindowsServer` and a `2022-*` `vmImageSku` uses the retired images, and automatic OS image upgrade (`enableAutoOSUpgrade`) has no newer version to apply.
+For a managed cluster, check the node type resource, not the backing scale set. A node type with `VMImageOffer` `WindowsServer` and a `2022-*` `VMImageSku` uses the retired images, and automatic OS image upgrade (`enableAutoOSUpgrade`) has no newer version to apply.
 
-```azurecli
-az rest --method get --url "https://management.azure.com/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ServiceFabric/managedClusters/<cluster-name>/nodeTypes?api-version=2024-04-01" --query "value[].{nodeType:name, offer:properties.vmImageOffer, sku:properties.vmImageSku, version:properties.vmImageVersion}"
+```powershell
+Get-AzServiceFabricManagedNodeType -ResourceGroupName $resourceGroupName -ClusterName '<cluster name>' |
+    Format-Table Name, VMImagePublisher, VMImageOffer, VMImageSku, VMImageVersion
 ```
 
-```json
-[
-  {
-    "nodeType": "nt1",
-    "offer": "WindowsServer",
-    "sku": "2022-Datacenter",
-    "version": "latest"
-  }
-]
+```text
+Name VMImagePublisher       VMImageOffer  VMImageSku      VMImageVersion
+---- ----------------       ------------  ----------      --------------
+nt1  MicrosoftWindowsServer WindowsServer 2022-Datacenter latest
 ```
 
 ### List available image versions by offer
 
-Replace the region and SKU with yours. The filter is needed because the offer and SKU options of `az vm image list` match by prefix.
+Use your own SKU in place of `2022-datacenter`.
 
-```azurecli
-az vm image list -l <region> -p MicrosoftWindowsServer -f WindowsServer -s 2022-datacenter --all --query "[?offer=='WindowsServer' && sku=='2022-datacenter'].version" -o tsv
+```powershell
+Get-AzVMImage -Location $location -PublisherName 'MicrosoftWindowsServer' -Offer 'WindowsServer' -Skus '2022-datacenter' |
+    Select-Object -ExpandProperty Version
 ```
 
 ```text
@@ -126,8 +126,9 @@ az vm image list -l <region> -p MicrosoftWindowsServer -f WindowsServer -s 2022-
 20348.5773.261025
 ```
 
-```azurecli
-az vm image list -l <region> -p MicrosoftWindowsServer -f windowsserver2022 -s 2022-datacenter --all --query "[?offer=='windowsserver2022' && sku=='2022-datacenter'].version" -o tsv
+```powershell
+Get-AzVMImage -Location $location -PublisherName 'MicrosoftWindowsServer' -Offer 'windowsserver2022' -Skus '2022-datacenter' |
+    Select-Object -ExpandProperty Version
 ```
 
 ```text
@@ -136,23 +137,31 @@ az vm image list -l <region> -p MicrosoftWindowsServer -f windowsserver2022 -s 2
 20348.5873.261112
 ```
 
+To list the SKUs on the new offer, which have the same names as on the old offer:
+
+```powershell
+Get-AzVMImageSku -Location $location -PublisherName 'MicrosoftWindowsServer' -Offer 'windowsserver2022' |
+    Select-Object -ExpandProperty Skus
+```
+
 ### If you started a manual rolling upgrade
 
 The OS upgrade history shows a target equal to the installed version and no error.
 
-```azurecli
-az vmss get-os-upgrade-history --resource-group <resource-group> --name <scale-set-name>
+```powershell
+Get-AzVmss -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName -OSUpgradeHistory |
+    Select-Object -ExpandProperty Properties |
+    Format-List StartedBy, @{n = 'Status'; e = { $_.RunningStatus.Code } }, @{n = 'TargetOffer'; e = { $_.TargetImageReference.Offer } }, @{n = 'TargetVersion'; e = { $_.TargetImageReference.Version } }
 ```
 
-```json
-{
-  "runningStatus": { "code": "RollingForward" },
-  "startedBy": "User",
-  "targetImageReference": { "offer": "WindowsServer", "sku": "2022-datacenter", "version": "20348.5773.261025" }
-}
+```text
+StartedBy     : User
+Status        : RollingForward
+TargetOffer   : WindowsServer
+TargetVersion : 20348.5773.261025
 ```
 
-It does not change the OS build. It is safe to cancel.
+It does not change the OS build. It is safe to cancel with `Stop-AzVmssRollingUpgrade -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName`.
 
 ## Mitigation
 
@@ -185,13 +194,13 @@ The extension must be part of the scale set model before the offer change, becau
 
 1. Check the scale set upgrade policy mode.
 
-   ```azurecli
-   az vmss show --resource-group <resource-group> --name <scale-set-name> --query upgradePolicy.mode
+   ```powershell
+   (Get-AzVmss -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName).UpgradePolicy.Mode
    ```
 
    - `Automatic`: saving the change starts the update; there is no separate step. Unless the scale set is a Service Fabric node type with Silver or Gold durability, this mode gives no ordering guarantee and can update all instances at the same time.
    - `Rolling`: the change is applied in batches under the rolling upgrade policy.
-   - `Manual`: the change only updates the model. Apply it to the instances afterwards with `az vmss update-instances` or a rolling upgrade.
+   - `Manual`: the change only updates the model. Apply it to the instances afterwards, a few at a time, with `Update-AzVmssInstance -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName -InstanceId <instance id>`.
 1. Make sure nothing you need is stored only on the OS disk. Data disks are kept. Extensions and custom scripts run again.
 1. Confirm no application depends on a preinstalled .NET 6 runtime, or that the runtime is installed by an extension. See [.NET 6 is not installed on the new offer](#net-6-is-not-installed-on-the-new-offer).
 1. Run the change in a non-production environment first.
@@ -215,11 +224,7 @@ Update-AzVmss -ResourceGroupName $resourceGroupName `
     -ImageReferenceVersion 'latest'
 ```
 
-```azurecli
-az vmss update --resource-group <resource-group> --name <scale-set-name> --set virtualMachineProfile.storageProfile.imageReference.publisher=MicrosoftWindowsServer virtualMachineProfile.storageProfile.imageReference.offer=windowsserver2022 virtualMachineProfile.storageProfile.imageReference.sku=<your-current-sku> virtualMachineProfile.storageProfile.imageReference.version=latest
-```
-
-The command waits for the update and can stay open for a long time. Closing the terminal does not stop the update.
+The command waits for the update and can stay open for a long time. Closing the session does not stop the update.
 
 There is no automatic rollback. Setting the offer back replaces the OS disks again and returns the instances to a build without the newer security fixes.
 
@@ -233,60 +238,43 @@ Do not patch the nodes with in-VM Windows Update instead. See [Patch the Windows
 
 ### Service Fabric managed clusters
 
-The scale set commands above do not apply. Do not change the backing scale set of a managed cluster; manual changes to its resources are not supported. Change `vmImageOffer` on the node type resource. The managed cluster provider then reimages the node type one upgrade domain at a time. The .NET 6 warning applies to managed clusters as well.
+`Update-AzVmss` does not apply. Do not change the backing scale set of a managed cluster; manual changes to its resources are not supported. Change `VMImageOffer` on the node type resource. The managed cluster provider then reimages the node type one upgrade domain at a time. The .NET 6 warning applies to managed clusters as well.
 
-`az sf managed-node-type update` and the named parameters of `Set-AzServiceFabricManagedNodeType` do not include the image properties. Use one of the following for each node type.
-
-PowerShell, passing the modified node type object:
+`Set-AzServiceFabricManagedNodeType` has no named parameter for the image, so pass the modified node type object. Repeat for each node type.
 
 ```powershell
-$resourceGroupName = '<resource group name>'
 $clusterName = '<cluster name>'
 $nodeTypeName = '<node type name>'
 Import-Module -Name Az.ServiceFabric
 
 $nodeType = Get-AzServiceFabricManagedNodeType -ResourceGroupName $resourceGroupName -ClusterName $clusterName -Name $nodeTypeName
-$nodeType | Select-Object Name, VMImagePublisher, VMImageOffer, VMImageSku, VMImageVersion
 $nodeType.VMImageOffer = 'windowsserver2022'
 Set-AzServiceFabricManagedNodeType -InputObject $nodeType -Verbose
 ```
 
-Azure CLI, updating the node type resource:
+Check progress on the node type. `ProvisioningState` shows `Updating` during the change and `Succeeded` when it is complete.
 
-```azurecli
-az resource update --ids "/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ServiceFabric/managedClusters/<cluster-name>/nodeTypes/<node-type-name>" --api-version 2024-04-01 --set properties.vmImageOffer=windowsserver2022
+```powershell
+Get-AzServiceFabricManagedNodeType -ResourceGroupName $resourceGroupName -ClusterName $clusterName -Name $nodeTypeName |
+    Format-List Name, ProvisioningState, VMImageOffer, VMImageSku, VMImageVersion
 ```
 
-ARM template or Bicep: set `vmImageOffer` to `windowsserver2022` on each `Microsoft.ServiceFabric/managedClusters/nodeTypes` resource and redeploy. Do this even if you used a command, or the next deployment sets the offer back.
-
-```json
-"vmImagePublisher": "MicrosoftWindowsServer",
-"vmImageOffer": "windowsserver2022",
-"vmImageSku": "2022-Datacenter",
-"vmImageVersion": "latest"
-```
-
-Portal: open the managed cluster, select **Node types**, select the node type, and change **OS Image**.
-
-Check progress on the node type. `provisioningState` shows `Updating` during the change and `Succeeded` when it is complete.
-
-```azurecli
-az resource show --ids "/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ServiceFabric/managedClusters/<cluster-name>/nodeTypes/<node-type-name>" --api-version 2024-04-01 --query "{offer:properties.vmImageOffer, sku:properties.vmImageSku, version:properties.vmImageVersion, state:properties.provisioningState}"
-```
+If you deploy the cluster from an ARM template or Bicep, set `vmImageOffer` to `windowsserver2022` on each `Microsoft.ServiceFabric/managedClusters/nodeTypes` resource as well, or the next deployment sets it back. In the portal the same setting is **Node types** > the node type > **OS Image**.
 
 See [Service Fabric managed cluster node types](https://learn.microsoft.com/azure/service-fabric/how-to-managed-cluster-modify-node-type#modify-the-os-sku-for-a-node-type) and [How to Configure Service Fabric Managed Cluster Automatic OS Image Upgrade](../Deployment/How%20to%20Configure%20Service%20Fabric%20Managed%20Cluster%20Automatic%20OS%20Image%20Upgrade.md).
 
 ## Validation
 
-```azurecli
-az vmss list-instances --resource-group <resource-group> --name <scale-set-name> --query "[].{instance:instanceId, offer:storageProfile.imageReference.offer, version:storageProfile.imageReference.exactVersion, state:provisioningState}" -o table
+```powershell
+Get-AzVmssVM -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName |
+    Format-Table InstanceId, @{n = 'Offer'; e = { $_.StorageProfile.ImageReference.Offer } }, @{n = 'Version'; e = { $_.StorageProfile.ImageReference.ExactVersion } }, LatestModelApplied, ProvisioningState
 ```
 
 ```text
-Instance    Offer              Version            State
-----------  -----------------  -----------------  ---------
-0           windowsserver2022  20348.5873.261112  Succeeded
-1           windowsserver2022  20348.5873.261112  Succeeded
+InstanceId Offer             Version           LatestModelApplied ProvisioningState
+---------- -----             -------           ------------------ -----------------
+0          windowsserver2022 20348.5873.261112               True Succeeded
+1          windowsserver2022 20348.5873.261112               True Succeeded
 ```
 
 `Updating` means the replacement has not finished. For Service Fabric, confirm in Service Fabric Explorer that every node is up and the cluster is healthy. Automatic OS image upgrades continue on the new offer.
