@@ -53,7 +53,28 @@ If nobody on your team saw it, check who holds those roles on the subscription. 
 
 The update is not delayed on the old offer. Other Windows Server versions on that offer received their November 2026 builds.
 
-Service Fabric managed clusters are not covered by this TSG. Change the OS image on the node type through the managed cluster resource. See [How to Configure Service Fabric Managed Cluster Automatic OS Image Upgrade](../Deployment/How%20to%20Configure%20Service%20Fabric%20Managed%20Cluster%20Automatic%20OS%20Image%20Upgrade.md).
+### Service Fabric managed clusters
+
+Managed clusters are affected in the same way. A managed cluster node type with `vmImagePublisher` `MicrosoftWindowsServer`, `vmImageOffer` `WindowsServer` and a `2022-*` `vmImageSku` uses the retired images, and automatic OS image upgrade (`enableAutoOSUpgrade`) has no newer version to apply.
+
+Check the node type resource, not the backing scale set:
+
+```azurecli
+az rest --method get --url "https://management.azure.com/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ServiceFabric/managedClusters/<cluster-name>/nodeTypes?api-version=2024-04-01" --query "value[].{nodeType:name, offer:properties.vmImageOffer, sku:properties.vmImageSku, version:properties.vmImageVersion}"
+```
+
+```json
+[
+  {
+    "nodeType": "nt1",
+    "offer": "WindowsServer",
+    "sku": "2022-Datacenter",
+    "version": "latest"
+  }
+]
+```
+
+The commands in the Mitigation section of this TSG are for classic clusters. Do not change the backing scale set of a managed cluster; manual changes to its resources are not supported. Change the image on the node type resource (`vmImageOffer`) through the portal, a template or the API, as described in [Service Fabric managed cluster node types](https://learn.microsoft.com/azure/service-fabric/how-to-managed-cluster-modify-node-type#modify-the-os-sku-for-a-node-type) and [How to Configure Service Fabric Managed Cluster Automatic OS Image Upgrade](../Deployment/How%20to%20Configure%20Service%20Fabric%20Managed%20Cluster%20Automatic%20OS%20Image%20Upgrade.md). The .NET 6 warning in this TSG applies to managed clusters as well.
 
 ## Confirm that this TSG applies
 
