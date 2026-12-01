@@ -89,7 +89,7 @@ Version   : latest
 
 This TSG applies if `Publisher` is `MicrosoftWindowsServer`, `Offer` is `WindowsServer` and `Sku` starts with `2022-`.
 
-In the Azure portal, open the scale set, select **JSON View** on the **Overview** page, and find `virtualMachineProfile.storageProfile.imageReference`.
+In the Azure portal, open the scale set and select **Settings** > **Operating system**. **Image reference** shows the publisher, offer, SKU and version. The portal shows no deprecation warning for the old offer.
 
 To find every affected scale set in your subscriptions, run this query in Azure Resource Graph Explorer:
 
