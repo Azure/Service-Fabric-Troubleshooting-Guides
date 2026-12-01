@@ -10,6 +10,8 @@ Use this TSG for any Azure virtual machine scale set that runs a Windows Server 
 - Instances remain on OS build `20348.5773` although `20348.5870` (November 10, 2026) and later builds have been released.
 - A vulnerability scanner reports the November 2026 or a later Windows security update as missing.
 - A manual OS rolling upgrade runs for a long time without output, and its target is the version already installed.
+- Setting the image version to a newer build on the old offer fails with `PlatformImageNotFound`: `The platform image 'MicrosoftWindowsServer:WindowsServer:2022-datacenter:20348.5870.261110' is not available.`
+- On the `2022-datacenter-core` SKU, automatic OS image upgrade has been seen to fail with the same `PlatformImageNotFound` error for a November 2026 version on the old offer. It appears as a failed entry in the OS upgrade history.
 - The scale set, the activity log and, for Service Fabric, the cluster may show no error related to the missing update.
 
 ## Cause
@@ -178,9 +180,9 @@ Change the image offer on the scale set to `windowsserver2022`. The scale set is
 
 ### .NET 6 is not installed on the new offer
 
-.NET 6 reached end of support on November 12, 2024, which is why the replacement images do not include it. Do not assume the new image includes any .NET runtime your application needs; the publisher states that later versions such as .NET 8 and .NET 10 are not part of the image and must be installed separately.
+.NET 6 reached end of support on November 12, 2024, which is why the replacement images do not include it. The new image has no machine-wide .NET installation at all: `C:\Program Files\dotnet` does not exist, and later versions such as .NET 8 and .NET 10 are not included either. Every .NET runtime your application needs must come with the application or be installed separately.
 
-Check whether your applications depend on the preinstalled runtime. On a current instance, list the machine-wide runtimes, then compare with the `runtimeconfig.json` of each application or check whether the application package carries its own runtime:
+Check whether your applications depend on the preinstalled runtime. Run this on an instance that is still on the old `WindowsServer` image (on the new image the command does not exist), then compare with the `runtimeconfig.json` of each application or check whether the application package carries its own runtime:
 
 ```powershell
 dotnet --list-runtimes
@@ -249,7 +251,7 @@ Do not turn on uncoordinated in-VM Windows Update as a substitute. Use OS image 
 `Update-AzVmss` does not apply. Do not change the backing scale set of a managed cluster; manual changes to its resources are not supported. The image is set on the node type resource (`VMImageOffer`). The .NET 6 warning applies to managed clusters as well.
 
 > [!IMPORTANT]
-> The managed cluster documentation describes changing the OS SKU (`vmImageSku`) of an existing node type in place. It does not describe changing the offer. Try the change on a non-production cluster first. If the request is rejected, add a new node type on the `windowsserver2022` offer and move workloads to it, or open a support request.
+> The managed cluster documentation describes changing the OS SKU (`vmImageSku`) of an existing node type in place, not the offer. An in-place offer change was tested successfully on a three-node primary node type: the provider replaced one node at a time and the cluster stayed `Ready`. Run the change on a non-production cluster first. If the request is rejected, add a new node type on the `windowsserver2022` offer and move workloads to it, or open a support request.
 
 Before you change the offer, confirm that the node type's `VMImageSku` and `VMImageVersion` exist on the new offer. A pinned `VMImageVersion` is kept as it is; set it to `latest` if you want automatic OS image upgrades, which also require `enableAutoOSUpgrade` on the cluster.
 
