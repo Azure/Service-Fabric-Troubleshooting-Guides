@@ -2,18 +2,21 @@
 
 Use this TSG for any Azure virtual machine scale set that runs a Windows Server 2022 Azure Marketplace image from the `WindowsServer` offer and no longer receives new OS builds. This includes Service Fabric cluster node types (classic and managed), but the cause is not specific to Service Fabric. Scale sets with automatic OS image upgrade enabled see it first; every scale set on that offer is affected. See [Scale sets without automatic OS image upgrade](#scale-sets-without-automatic-os-image-upgrade).
 
+> [!WARNING]
+> The mitigation applies a different OS image, which replaces the OS disk of every instance and can cause downtime or data loss. Resolve application runtime dependencies, protect required data, and review the upgrade policy before you change anything. Service Fabric managed clusters use a separate procedure.
+
 ## Symptoms
 
 - Instances remain on OS build `20348.5773` although `20348.5870` (November 10, 2026) and later builds have been released.
 - A vulnerability scanner reports the November 2026 or a later Windows security update as missing.
 - A manual OS rolling upgrade runs for a long time without output, and its target is the version already installed.
-- The scale set and the activity log show no error. For Service Fabric, the cluster shows no error either.
+- The scale set, the activity log and, for Service Fabric, the cluster may show no error related to the missing update.
 
 ## Cause
 
-The Windows Server 2022 Marketplace images that include .NET 6 (image offer `WindowsServer`) were retired and replaced by a new offer, `windowsserver2022`, with the same SKU names. See [Incoming Changes for Window Server 2022 Marketplace Image Users](https://techcommunity.microsoft.com/blog/azurecompute/incoming-changes-for-window-server-2022-marketplace-image-users/4262423). The retired images receive no new versions once deprecation begins; the newest Windows Server 2022 version on the old offer is `20348.5773.261025`.
+The Windows Server 2022 Marketplace images that include .NET 6 (image offer `WindowsServer`) were retired and replaced by a new offer, `windowsserver2022`, with the same SKU names. See [Incoming Changes for Window Server 2022 Marketplace Image Users](https://techcommunity.microsoft.com/blog/azurecompute/incoming-changes-for-window-server-2022-marketplace-image-users/4262423). The retired images receive no new versions once deprecation begins. As listed on December 1, 2026, the newest Windows Server 2022 version on the old offer is `20348.5773.261025`; use the commands below to check your region.
 
-[Automatic OS image upgrade](https://learn.microsoft.com/azure/virtual-machine-scale-sets/virtual-machine-scale-sets-automatic-upgrade) only moves a scale set to newer versions within its configured publisher, offer and SKU. It finds nothing newer on the old offer and reports the scale set as up to date. Nothing fails.
+[Automatic OS image upgrade](https://learn.microsoft.com/azure/virtual-machine-scale-sets/virtual-machine-scale-sets-automatic-upgrade) only moves a scale set to newer versions within its configured publisher, offer and SKU. If no newer version exists for the configured image reference, none is applied and the scale set is reported as up to date. No upgrade operation fails.
 
 | Date | What happens |
 | --- | --- |
@@ -25,7 +28,7 @@ The Windows Server 2022 Marketplace images that include .NET 6 (image offer `Win
 
 The update is not delayed on the old offer. Other Windows Server versions on that offer received their November 2026 builds.
 
-Not affected: Windows Server 2016, 2019 and 2025 SKUs on the `WindowsServer` offer, and scale sets already on `windowsserver2022`. Standalone virtual machines keep receiving updates through Windows Update, but they cannot be reimaged or redeployed from the old images after enforcement.
+Not affected: Windows Server 2016, 2019 and 2025 SKUs on the `WindowsServer` offer, and scale sets already on `windowsserver2022`. Standalone virtual machines keep receiving in-guest updates through Windows Update. Operations that create an OS disk from a retired image, such as reimage or creating a new VM, are blocked after enforcement; this is different from the **Redeploy** operation on an existing VM.
 
 ### Scale sets without automatic OS image upgrade
 
@@ -38,7 +41,7 @@ The retired offer affects a scale set whether or not automatic OS image upgrade 
 | Pinned image version | You cannot pin a newer version, because none exists on the old offer. |
 | All of the above | In early 2027, scale-out, reimage and new deployments that use the old images are blocked. |
 
-Instances that are patched in-guest by Windows Update keep receiving updates while they run, but every reimaged or newly added instance starts from the October 2026 build. Service Fabric nodes are not patched in-guest.
+Instances that are patched in-guest by Windows Update keep receiving updates while they run, but every reimaged or newly added instance starts from the October 2026 build. Service Fabric nodes that rely on OS image upgrades are not patched in-guest.
 
 Creating or scaling a scale set on the old offer already returns this warning: `This image MicrosoftWindowsServer:WindowsServer:2022-datacenter:latest is scheduled for deprecation and will be blocked after February 01, 2027.`
 
@@ -46,7 +49,7 @@ The mitigation is the same in every case: change the offer to `windowsserver2022
 
 ### Notification
 
-Subscriptions using the retired images were notified through Azure Service Health.
+Subscriptions using the retired images were notified through Azure Service Health. Follow the scope and dates in the advisory for your subscription.
 
 | | |
 | --- | --- |
@@ -60,7 +63,7 @@ If nobody on your team saw it, check who holds those roles on the subscription. 
 
 ## Confirm that this TSG applies
 
-The commands in this TSG use Azure PowerShell and these variables:
+The commands in this TSG use Azure PowerShell. Run them in a session that is signed in to the tenant and subscription of the scale set, and replace every placeholder. They use these variables:
 
 ```powershell
 $resourceGroupName = '<resource group name>'
@@ -82,7 +85,7 @@ Sku       : 2022-datacenter
 Version   : latest
 ```
 
-This TSG applies if `Offer` is `WindowsServer` and `Sku` starts with `2022-`.
+This TSG applies if `Publisher` is `MicrosoftWindowsServer`, `Offer` is `WindowsServer` and `Sku` starts with `2022-`.
 
 In the Azure portal, open the scale set, select **JSON View** on the **Overview** page, and find `virtualMachineProfile.storageProfile.imageReference`.
 
@@ -96,7 +99,7 @@ resources
 | project subscriptionId, resourceGroup, name, location, sku = tostring(img.sku)
 ```
 
-### Service Fabric managed clusters
+### Check a Service Fabric managed cluster
 
 For a managed cluster, check the node type resource, not the backing scale set. A node type with `VMImageOffer` `WindowsServer` and a `2022-*` `VMImageSku` uses the retired images, and automatic OS image upgrade (`enableAutoOSUpgrade`) has no newer version to apply.
 
@@ -144,6 +147,9 @@ Get-AzVMImageSku -Location $location -PublisherName 'MicrosoftWindowsServer' -Of
     Select-Object -ExpandProperty Skus
 ```
 
+> [!NOTE]
+> **Choose the correct path before continuing.** The upgrade history, cancellation, offer change and instance validation commands that use `Get-AzVmss`, `Update-AzVmss` and `Get-AzVmssVM` are for scale sets you manage directly and for Service Fabric classic node types. For a Service Fabric managed cluster, skip them and use [Change the offer on a Service Fabric managed cluster](#change-the-offer-on-a-service-fabric-managed-cluster). Do not modify its backing scale set.
+
 ### If you started a manual rolling upgrade
 
 The OS upgrade history shows a target equal to the installed version and no error.
@@ -161,7 +167,7 @@ TargetOffer   : WindowsServer
 TargetVersion : 20348.5773.261025
 ```
 
-It does not change the OS build. It is safe to cancel with `Stop-AzVmssRollingUpgrade -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName`.
+It does not change the OS build. If you no longer need it, review its progress and instance health, then cancel it with `Stop-AzVmssRollingUpgrade -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName`. Cancelling stops further batches; it does not reverse work already done.
 
 ## Mitigation
 
@@ -172,7 +178,7 @@ Change the image offer on the scale set to `windowsserver2022`. The scale set is
 
 ### .NET 6 is not installed on the new offer
 
-.NET 6 reached end of support on November 12, 2024, which is why the replacement images do not include it. Future versions such as .NET 8 and .NET 10 are not included in the image either.
+.NET 6 reached end of support on November 12, 2024, which is why the replacement images do not include it. Do not assume the new image includes any .NET runtime your application needs; the publisher states that later versions such as .NET 8 and .NET 10 are not part of the image and must be installed separately.
 
 Check whether your applications depend on the preinstalled runtime. On a current instance, list the machine-wide runtimes, then compare with the `runtimeconfig.json` of each application or check whether the application package carries its own runtime:
 
@@ -182,11 +188,13 @@ dotnet --list-runtimes
 
 Choose one of these before changing the offer, in order of preference:
 
-1. **Move the application to a supported .NET version** and deploy it self-contained, so it does not depend on what is installed on the instance. See [.NET application publishing overview](https://learn.microsoft.com/dotnet/core/deploying/) and the [.NET support policy](https://dotnet.microsoft.com/platform/support/policy/dotnet-core).
-1. **Deploy the existing application self-contained**, bundling the runtime it needs in the application package. See [Publish as self-contained](https://learn.microsoft.com/dotnet/core/deploying/?pivots=visualstudio#publish-as-self-contained).
-1. **Install the runtime with a Custom Script Extension.** On a Service Fabric node type it must run before the Service Fabric extension. Follow [Installing dependencies on virtual machine scaleset](../Deployment/Installing%20dependencies%20on%20virtual%20machine%20scaleset.md), which covers adding the extension and sequencing it with `provisionAfterExtensions`. Example scripts:
-   - [install-dotnet-80.ps1](../Scripts/install-dotnet-80.ps1) for .NET 8.
-   - [install-dotnet-60.ps1](../Scripts/install-dotnet-60.ps1) for .NET 6. The script defaults to runtime `6.0.6`; pass `-dotnetDownloadUrl` and `-version` for the release you need from [Download .NET 6.0](https://dotnet.microsoft.com/download/dotnet/6.0). .NET 6 no longer receives security updates, so use this only as a bridge while you migrate.
+1. **Move the application to a .NET version that is currently supported** and deploy it self-contained, so it does not depend on what is installed on the instance. Check the [.NET support policy](https://dotnet.microsoft.com/platform/support/policy/dotnet-core) when choosing the target; .NET 8 reached end of support on November 10, 2026. See [.NET application publishing overview](https://learn.microsoft.com/dotnet/core/deploying/).
+1. **Temporary bridge: deploy the existing application self-contained**, bundling the runtime it needs in the application package. See [Publish as self-contained](https://learn.microsoft.com/dotnet/core/deploying/?pivots=visualstudio#publish-as-self-contained). Bundling .NET 6 removes the dependency on the image but does not restore support or security updates for the runtime.
+1. **Temporary bridge: install the runtime with a Custom Script Extension.** On a Service Fabric node type it must run before the Service Fabric extension. Follow [Installing dependencies on virtual machine scaleset](../Deployment/Installing%20dependencies%20on%20virtual%20machine%20scaleset.md), which covers adding the extension and sequencing it with `provisionAfterExtensions`. The repository has example scripts:
+   - [install-dotnet-60.ps1](../Scripts/install-dotnet-60.ps1) defaults to the x64 .NET runtime `6.0.6`. Pass `-dotnetDownloadUrl` and `-version` for the release you need from [Download .NET 6.0](https://dotnet.microsoft.com/download/dotnet/6.0). .NET 6 no longer receives security updates.
+   - [install-dotnet-80.ps1](../Scripts/install-dotnet-80.ps1) defaults to the x64 .NET SDK `8.0.403`.
+
+   Treat these scripts as starting points, not as proof that the runtime is present. They skip installation when the version reported by `dotnet --info` is equal or higher, which can be an SDK or a different major version than the one your application needs, and they do not fail the extension when the installer fails. Verify the runtime family, major version and architecture explicitly, and test application startup on a fresh instance of the new image.
 
 The extension must be part of the scale set model before the offer change, because each instance runs its extensions again when its OS disk is replaced. Test the full sequence in a non-production environment.
 
@@ -200,18 +208,18 @@ The extension must be part of the scale set model before the offer change, becau
 
    - `Automatic`: saving the change starts the update; there is no separate step. Unless the scale set is a Service Fabric node type with Silver or Gold durability, this mode gives no ordering guarantee and can update all instances at the same time.
    - `Rolling`: the change is applied in batches under the rolling upgrade policy.
-   - `Manual`: the change only updates the model. Apply it to the instances afterwards, a few at a time, with `Update-AzVmssInstance -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName -InstanceId <instance id>`.
-1. Make sure nothing you need is stored only on the OS disk. Data disks are kept. Extensions and custom scripts run again.
+   - `Manual`: the change only updates the model. Apply it to the instances afterwards, a few at a time, with `Update-AzVmssInstance -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName -InstanceId '<instance id>'`.
+1. Back up anything you need and make sure nothing is stored only on the OS disk or the temporary disk. Attached data disks are kept, but that is not a backup. Extensions and custom scripts run again.
 1. Confirm no application depends on a preinstalled .NET 6 runtime, or that the runtime is installed by an extension. See [.NET 6 is not installed on the new offer](#net-6-is-not-installed-on-the-new-offer).
 1. Run the change in a non-production environment first.
 1. Update your ARM template, Bicep or Terraform with the new offer, or the next deployment sets it back.
 
 Additional checks for a Service Fabric classic cluster:
 
-1. Confirm the node type's durability is Silver or Gold, with the same value on the cluster node type and on the Service Fabric extension of the scale set. See [How to Configure Service Fabric Cluster Automatic OS Image Upgrade](../Deployment/How%20to%20Configure%20Service%20Fabric%20Cluster%20Automatic%20OS%20Image%20Upgrade.md). Do not use this procedure on a Bronze node type that hosts stateful services; open a support request.
+1. This procedure covers node types with Silver or Gold durability. Confirm the same durability value on the cluster node type and on the Service Fabric extension of the scale set, and that the extension `typeHandlerVersion` is `1.1` or later. See [How to Configure Service Fabric Cluster Automatic OS Image Upgrade](../Deployment/How%20to%20Configure%20Service%20Fabric%20Cluster%20Automatic%20OS%20Image%20Upgrade.md). Bronze node types need a separately validated procedure, even when the workload is stateless; open a support request.
 1. Confirm all nodes are up, the cluster and applications are healthy, and no repair tasks are pending.
 
-### Change the offer
+### Change the offer on a scale set or a Service Fabric classic node type
 
 Set all four image properties in one call and keep your exact SKU, for example `2022-datacenter-core-g2`.
 
@@ -230,15 +238,20 @@ There is no automatic rollback. Setting the offer back replaces the OS disks aga
 
 ### Service Fabric classic clusters
 
-Service Fabric updates one upgrade domain at a time and approves each node before it restarts. Plan for several hours.
+On a node type that meets the prerequisites above, Service Fabric coordinates the update one upgrade domain at a time and approves each node before it restarts. How long it takes depends on workload health, replica movement and repair task progress; plan for several hours.
 
 If a node stays in `Disabling`, Service Fabric is waiting for a safety check, usually a replica that cannot move or a pending repair task. Nothing is forced. See [Troubleshoot service fabric repair jobs using sfx](./Troubleshoot%20service%20fabric%20repair%20jobs%20using%20sfx.md).
 
-Do not patch the nodes with in-VM Windows Update instead. See [Patch the Windows operating system in your Service Fabric cluster](https://learn.microsoft.com/azure/service-fabric/how-to-patch-cluster-nodes-windows).
+Do not turn on uncoordinated in-VM Windows Update as a substitute. Use OS image upgrades or a Service Fabric coordinated patching method described in [Patch the Windows operating system in your Service Fabric cluster](https://learn.microsoft.com/azure/service-fabric/how-to-patch-cluster-nodes-windows).
 
-### Service Fabric managed clusters
+### Change the offer on a Service Fabric managed cluster
 
-`Update-AzVmss` does not apply. Do not change the backing scale set of a managed cluster; manual changes to its resources are not supported. Change `VMImageOffer` on the node type resource. The managed cluster provider then reimages the node type one upgrade domain at a time. The .NET 6 warning applies to managed clusters as well.
+`Update-AzVmss` does not apply. Do not change the backing scale set of a managed cluster; manual changes to its resources are not supported. The image is set on the node type resource (`VMImageOffer`). The .NET 6 warning applies to managed clusters as well.
+
+> [!IMPORTANT]
+> The managed cluster documentation describes changing the OS SKU (`vmImageSku`) of an existing node type in place. It does not describe changing the offer. Try the change on a non-production cluster first. If the request is rejected, add a new node type on the `windowsserver2022` offer and move workloads to it, or open a support request.
+
+Before you change the offer, confirm that the node type's `VMImageSku` and `VMImageVersion` exist on the new offer. A pinned `VMImageVersion` is kept as it is; set it to `latest` if you want automatic OS image upgrades, which also require `enableAutoOSUpgrade` on the cluster.
 
 `Set-AzServiceFabricManagedNodeType` has no named parameter for the image, so pass the modified node type object. Repeat for each node type.
 
@@ -252,7 +265,7 @@ $nodeType.VMImageOffer = 'windowsserver2022'
 Set-AzServiceFabricManagedNodeType -InputObject $nodeType -Verbose
 ```
 
-Check progress on the node type. `ProvisioningState` shows `Updating` during the change and `Succeeded` when it is complete.
+Check progress on the node type. When a node type image change is accepted, the provider reimages it one upgrade domain at a time; `ProvisioningState` shows `Updating` during the change and `Succeeded` when it is complete.
 
 ```powershell
 Get-AzServiceFabricManagedNodeType -ResourceGroupName $resourceGroupName -ClusterName $clusterName -Name $nodeTypeName |
@@ -277,11 +290,13 @@ InstanceId Offer             Version           LatestModelApplied ProvisioningSt
 1          windowsserver2022 20348.5873.261112               True Succeeded
 ```
 
-`Updating` means the replacement has not finished. For Service Fabric, confirm in Service Fabric Explorer that every node is up and the cluster is healthy. Automatic OS image upgrades continue on the new offer.
+`Updating` means the replacement has not finished. For Service Fabric, confirm in Service Fabric Explorer that every node is up and the cluster is healthy.
+
+Changing the offer does not turn automatic OS image upgrade on or off. If it was enabled with version `latest`, confirm it is still enabled and it continues on the new offer. If it was disabled or the version is pinned, keep using your patching process or enable it separately.
 
 ## Security updates missing on the old offer
 
-For Windows Server 2022 the November 2026 update (KB5131090, build `20348.5870`) addressed several hundred vulnerabilities, 30 rated Critical, including CVE-2026-119958 (Windows LDAP), CVE-2026-116928 (Windows Search), CVE-2026-118146 and CVE-2026-118148 (Active Directory Domain Services) and CVE-2026-111497 (Brotli). See the [Security Update Guide](https://msrc.microsoft.com/update-guide) for the current list.
+For Windows Server 2022 the November 2026 update (KB5131090, build `20348.5870`) addressed several hundred vulnerabilities, 30 rated Critical, including CVE-2026-119958 (Windows LDAP), CVE-2026-116928 (Windows Search), CVE-2026-118146 and CVE-2026-118148 (Active Directory Domain Services) and CVE-2026-111497 (Brotli). These figures are from the Microsoft Security Update Guide as of December 1, 2026 and can change. See [KB5131090](https://support.microsoft.com/help/5131090) and the [November 2026 security updates](https://msrc.microsoft.com/update-guide/releaseNote/2026-Nov) for the current list, and confirm the installed OS build on an instance before concluding that a specific fix is missing.
 
 ## References
 
