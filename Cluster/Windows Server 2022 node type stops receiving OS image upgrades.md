@@ -1,6 +1,6 @@
 # Windows Server 2022 node type stops receiving OS image upgrades
 
-Use this TSG for a Service Fabric cluster (classic) whose node type runs a Windows Server 2022 Azure Marketplace image, has automatic OS image upgrade enabled, and no longer receives new OS builds.
+Use this TSG for a Service Fabric cluster (classic) whose node type runs a Windows Server 2022 Azure Marketplace image from the `WindowsServer` offer and no longer receives new OS builds. Node types with automatic OS image upgrade enabled see it first, but every node type on that offer is affected. See [Node types without automatic OS image upgrade](#node-types-without-automatic-os-image-upgrade).
 
 ## Symptoms
 
@@ -23,8 +23,22 @@ The Windows Server 2022 Marketplace images that include .NET 6 (image offer `Win
 | Early 2027 | New deployments, scale-out and reimage using the old images are blocked |
 | March 31, 2027 | [Service Fabric support for Windows Server 2022](https://learn.microsoft.com/azure/service-fabric/service-fabric-versions) ends |
 
-### Notification
+### Node types without automatic OS image upgrade
 
+The retired offer affects a node type whether or not automatic OS image upgrade is enabled. Only the way you notice differs.
+
+| Configuration | What happens on the old offer |
+| --- | --- |
+| Automatic OS image upgrade enabled | No new upgrade is scheduled after the October 2026 build. |
+| `version: latest`, automatic OS image upgrade disabled | Nothing changes on its own. A manual OS upgrade, a reimage, or a scale-out resolves `latest` to `20348.5773.261025`, so new and reimaged nodes come up on the October 2026 build. |
+| Pinned image version | You cannot pin a newer version, because none exists on the old offer. |
+| All of the above | In early 2027, scale-out, reimage and new deployments that use the old images are blocked. |
+
+Creating or scaling a scale set on the old offer already returns this warning: `This image MicrosoftWindowsServer:WindowsServer:2022-datacenter:latest is scheduled for deprecation and will be blocked after February 01, 2027.`
+
+The mitigation is the same in every case: change the offer to `windowsserver2022`. If the node type does not use automatic OS image upgrade, see [How to Configure Service Fabric Cluster Automatic OS Image Upgrade](../Deployment/How%20to%20Configure%20Service%20Fabric%20Cluster%20Automatic%20OS%20Image%20Upgrade.md) to keep it current afterwards.
+
+### Notification
 Subscriptions using the retired images were notified through Azure Service Health.
 
 | | |
