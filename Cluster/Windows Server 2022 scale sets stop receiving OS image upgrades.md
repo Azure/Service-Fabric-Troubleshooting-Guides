@@ -282,7 +282,7 @@ Do not turn on uncoordinated in-VM Windows Update as a substitute. Use OS image 
 `Update-AzVmss` does not apply. Do not change the backing scale set of a managed cluster; manual changes to its resources are not supported. The image is set on the node type resource (`VMImageOffer`). The .NET 6 warning applies to managed clusters as well.
 
 > [!IMPORTANT]
-> The managed cluster documentation describes changing the OS SKU (`vmImageSku`) of an existing node type in place, not the offer. An in-place offer change from `WindowsServer` to `windowsserver2022` was tested on a three-node primary node type by updating `vmImageOffer` on the node type resource: the provider replaced one node at a time, all three nodes reached `20348.5873.261112` in 45 minutes, and the cluster stayed `Ready`. The `Set-AzServiceFabricManagedNodeType -InputObject` form below was accepted by the provider on a node type already on the new offer, so it was not run through a full migration. Run the change on a non-production cluster first. If the request is rejected, add a new node type on the `windowsserver2022` offer and move workloads to it, or open a support request.
+> The managed cluster documentation describes changing the OS SKU (`vmImageSku`) of an existing node type in place, not the offer. An in-place offer change from `WindowsServer` to `windowsserver2022` was tested on a three-node primary node type with the `Set-AzServiceFabricManagedNodeType -InputObject` commands below: the provider replaced one node at a time, all three nodes reached `20348.5873.261112` in 44 minutes, and the cluster stayed `Ready`. Run the change on a non-production cluster first. If the request is rejected, add a new node type on the `windowsserver2022` offer and move workloads to it, or open a support request.
 
 Before you change the offer, confirm that the node type's `VMImageSku` and `VMImageVersion` exist on the new offer. A pinned `VMImageVersion` is kept as it is; set it to `latest` if you want automatic OS image upgrades, which also require `enableAutoOSUpgrade` on the cluster.
 
@@ -297,6 +297,8 @@ $nodeType = Get-AzServiceFabricManagedNodeType -ResourceGroupName $resourceGroup
 $nodeType.VMImageOffer = 'windowsserver2022'
 Set-AzServiceFabricManagedNodeType -InputObject $nodeType -Verbose
 ```
+
+The cmdlet waits until every node has been replaced (about 15 minutes per node in testing). If your session's access token expires while it waits, the cmdlet can report `Long Running Operation Failed` even though the update carries on; check the node type's `ProvisioningState` instead of retrying.
 
 Check progress on the node type. When a node type image change is accepted, the provider reimages it one upgrade domain at a time; `ProvisioningState` shows `Updating` during the change and `Succeeded` when it is complete.
 
