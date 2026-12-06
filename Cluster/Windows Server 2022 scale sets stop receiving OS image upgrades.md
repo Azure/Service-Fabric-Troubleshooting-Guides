@@ -1,6 +1,6 @@
 # Windows Server 2022 scale sets stop receiving OS image upgrades
 
-Use this TSG for any Azure virtual machine scale set that runs a Windows Server 2022 Azure Marketplace image from the `WindowsServer` offer and no longer receives new OS builds. This includes Service Fabric cluster node types (classic and managed), but the cause is not specific to Service Fabric. Scale sets with automatic OS image upgrade enabled see it first; every scale set on that offer is affected. See [Scale sets without automatic OS image upgrade](#scale-sets-without-automatic-os-image-upgrade).
+Use this TSG for any Azure virtual machine scale set that runs a Windows Server 2022 Azure Marketplace image from the `WindowsServer` offer and no longer receives new OS builds. This includes Service Fabric cluster node types (classic and managed), but the cause is not specific to Service Fabric. The commands in this guide are for scale sets in **Uniform** orchestration mode; Flexible orchestration has different upgrade requirements and was not tested. Scale sets with automatic OS image upgrade enabled see it first; every scale set on that offer is affected. See [Scale sets without automatic OS image upgrade](#scale-sets-without-automatic-os-image-upgrade).
 
 > [!WARNING]
 > The mitigation applies a different OS image, which replaces the OS disk of every instance and can cause downtime or data loss. Resolve application runtime dependencies, protect required data, and review the upgrade policy before you change anything. Service Fabric managed clusters use a separate procedure.
@@ -20,7 +20,7 @@ Use this TSG for any Azure virtual machine scale set that runs a Windows Server 
 
 The Windows Server 2022 Marketplace images that include .NET 6 (image offer `WindowsServer`) were retired and replaced by a new offer, `windowsserver2022`, with the same SKU names. See [Incoming Changes for Window Server 2022 Marketplace Image Users](https://techcommunity.microsoft.com/blog/azurecompute/incoming-changes-for-window-server-2022-marketplace-image-users/4262423). The retired images receive no new versions once deprecation begins. As listed on December 1, 2026, the newest Windows Server 2022 version on the old offer is `20348.5773.261025`; use the commands below to check your region.
 
-[Automatic OS image upgrade](https://learn.microsoft.com/azure/virtual-machine-scale-sets/virtual-machine-scale-sets-automatic-upgrade) only moves a scale set to newer versions within its configured publisher, offer and SKU. If no newer version exists for the configured image reference, none is applied and the scale set is reported as up to date. No upgrade operation fails.
+[Automatic OS image upgrade](https://learn.microsoft.com/azure/virtual-machine-scale-sets/virtual-machine-scale-sets-automatic-upgrade) only moves a scale set to newer versions within its configured publisher, offer and SKU. If no newer version exists for the configured image reference, normally no upgrade is scheduled and the scale set is reported as up to date, with no error. An upgrade that targets a version that does not exist on the configured offer does fail, with `PlatformImageNotFound`; see [Symptoms](#symptoms).
 
 | Date | What happens |
 | --- | --- |
@@ -259,7 +259,13 @@ Update-AzVmss -ResourceGroupName $resourceGroupName `
     -ImageReferenceVersion 'latest'
 ```
 
-The command returns only when every instance has been updated, which can take hours. Closing the session does not stop the update. To get the prompt back, add `-AsJob`. `az vmss update` waits in the same way; add `--no-wait`.
+When the command returns depends on the upgrade policy mode:
+
+- `Automatic`: the command waits until every instance has been updated, which can take hours (142 minutes for a five-node Service Fabric node type in testing).
+- `Manual`: the command returns `Succeeded` in seconds after updating only the model. Every instance stays on the old image with `LatestModelApplied` `False` until you run `Update-AzVmssInstance` for it. A `Succeeded` result does not mean the instances were upgraded; check them with the validation step below.
+- `Rolling`: not tested.
+
+Closing the session does not stop an update in progress. To get the prompt back, add `-AsJob`; with `az vmss update`, add `--no-wait`.
 
 There is no automatic rollback. Setting the offer back replaces the OS disks again and returns the instances to a build without the newer security fixes.
 
@@ -276,7 +282,7 @@ Do not turn on uncoordinated in-VM Windows Update as a substitute. Use OS image 
 `Update-AzVmss` does not apply. Do not change the backing scale set of a managed cluster; manual changes to its resources are not supported. The image is set on the node type resource (`VMImageOffer`). The .NET 6 warning applies to managed clusters as well.
 
 > [!IMPORTANT]
-> The managed cluster documentation describes changing the OS SKU (`vmImageSku`) of an existing node type in place, not the offer. An in-place offer change was tested successfully on a three-node primary node type: the provider replaced one node at a time and the cluster stayed `Ready`. Run the change on a non-production cluster first. If the request is rejected, add a new node type on the `windowsserver2022` offer and move workloads to it, or open a support request.
+> The managed cluster documentation describes changing the OS SKU (`vmImageSku`) of an existing node type in place, not the offer. An in-place offer change from `WindowsServer` to `windowsserver2022` was tested on a three-node primary node type by updating `vmImageOffer` on the node type resource: the provider replaced one node at a time, all three nodes reached `20348.5873.261112` in 45 minutes, and the cluster stayed `Ready`. The `Set-AzServiceFabricManagedNodeType -InputObject` form below was accepted by the provider on a node type already on the new offer, so it was not run through a full migration. Run the change on a non-production cluster first. If the request is rejected, add a new node type on the `windowsserver2022` offer and move workloads to it, or open a support request.
 
 Before you change the offer, confirm that the node type's `VMImageSku` and `VMImageVersion` exist on the new offer. A pinned `VMImageVersion` is kept as it is; set it to `latest` if you want automatic OS image upgrades, which also require `enableAutoOSUpgrade` on the cluster.
 
