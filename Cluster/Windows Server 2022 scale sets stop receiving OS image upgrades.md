@@ -10,6 +10,7 @@ Use this TSG for any Azure virtual machine scale set that runs a Windows Server 
 - Instances remain on OS build `20348.5773` although `20348.5870` (November 10, 2026) and later builds have been released.
 - A vulnerability scanner reports the November 2026 or a later Windows security update as missing.
 - A manual OS rolling upgrade runs for a long time without output, and its target is the version already installed.
+- An Azure CLI listing of image versions for the old offer appears to include the newer builds. It does not; see [Azure CLI matches partial names](#azure-cli-matches-partial-names).
 - Setting the image version to a newer build on the old offer fails with `PlatformImageNotFound`: `The platform image 'MicrosoftWindowsServer:WindowsServer:2022-datacenter:20348.5870.261110' is not available.`
 - On the `2022-datacenter-core` SKU, automatic OS image upgrade has been seen to fail with the same `PlatformImageNotFound` error for a November 2026 version on the old offer. It appears as a failed entry in the OS upgrade history.
 - The scale set, the activity log and, for Service Fabric, the cluster may show no error related to the missing update.
@@ -149,6 +150,16 @@ Get-AzVMImageSku -Location $location -PublisherName 'MicrosoftWindowsServer' -Of
     Select-Object -ExpandProperty Skus
 ```
 
+#### Azure CLI matches partial names
+
+In `az vm image list`, the `--publisher`, `--offer` and `--sku` values match partial names. A listing for `--offer WindowsServer --sku 2022-datacenter` therefore also returns versions from the `windowsserver2022` offer and from SKUs such as `2022-datacenter-core`, which makes the newer builds look available on the old offer. Filter on the exact offer and SKU:
+
+```azurecli
+az vm image list --location <region> --publisher MicrosoftWindowsServer --offer WindowsServer --sku 2022-datacenter --all --query "[?offer=='WindowsServer' && sku=='2022-datacenter'].version" --output tsv
+```
+
+The `Get-AzVMImage` commands above match exact names and do not need a filter.
+
 > [!NOTE]
 > **Choose the correct path before continuing.** The upgrade history, cancellation, offer change and instance validation commands that use `Get-AzVmss`, `Update-AzVmss` and `Get-AzVmssVM` are for scale sets you manage directly and for Service Fabric classic node types. For a Service Fabric managed cluster, skip them and use [Change the offer on a Service Fabric managed cluster](#change-the-offer-on-a-service-fabric-managed-cluster). Do not modify its backing scale set.
 
@@ -208,7 +219,7 @@ The extension must be part of the scale set model before the offer change, becau
    (Get-AzVmss -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName).UpgradePolicy.Mode
    ```
 
-   - `Automatic`: saving the change starts the update; there is no separate step. Unless the scale set is a Service Fabric node type with Silver or Gold durability, this mode gives no ordering guarantee and can update all instances at the same time.
+   - `Automatic`: saving the change starts the update; there is no separate step. On a Service Fabric node type with Silver or Gold durability, Service Fabric still coordinates the update one upgrade domain at a time. On any other scale set, this mode gives no ordering guarantee and can update all instances at the same time.
    - `Rolling`: the change is applied in batches under the rolling upgrade policy.
    - `Manual`: the change only updates the model. Apply it to the instances afterwards, a few at a time, with `Update-AzVmssInstance -ResourceGroupName $resourceGroupName -VMScaleSetName $scaleSetName -InstanceId '<instance id>'`.
 1. Back up anything you need and make sure nothing is stored only on the OS disk or the temporary disk. Attached data disks are kept, but that is not a backup. Extensions and custom scripts run again.
@@ -234,13 +245,13 @@ Update-AzVmss -ResourceGroupName $resourceGroupName `
     -ImageReferenceVersion 'latest'
 ```
 
-The command waits for the update and can stay open for a long time. Closing the session does not stop the update.
+The command returns only when every instance has been updated, which can take hours. Closing the session does not stop the update. To get the prompt back, add `-AsJob`. `az vmss update` waits in the same way; add `--no-wait`.
 
 There is no automatic rollback. Setting the offer back replaces the OS disks again and returns the instances to a build without the newer security fixes.
 
 ### Service Fabric classic clusters
 
-On a node type that meets the prerequisites above, Service Fabric coordinates the update one upgrade domain at a time and approves each node before it restarts. How long it takes depends on workload health, replica movement and repair task progress; plan for several hours.
+On a node type that meets the prerequisites above, Service Fabric coordinates the update one upgrade domain at a time and approves each node before it restarts. This also applies when the upgrade policy mode is `Automatic`. Nodes that share an upgrade domain are replaced together. How long it takes depends on workload health, replica movement and repair task progress; plan for several hours. As a reference, two Silver node types with five upgrade domains, one with five nodes and one with seven, each took about two and a half hours, or roughly 30 minutes per upgrade domain.
 
 If a node stays in `Disabling`, Service Fabric is waiting for a safety check, usually a replica that cannot move or a pending repair task. Nothing is forced. See [Troubleshoot service fabric repair jobs using sfx](./Troubleshoot%20service%20fabric%20repair%20jobs%20using%20sfx.md).
 
@@ -294,6 +305,12 @@ InstanceId Offer             Version           LatestModelApplied ProvisioningSt
 
 `Updating` means the replacement has not finished. For Service Fabric, confirm in Service Fabric Explorer that every node is up and the cluster is healthy.
 
+To follow the change while it runs:
+
+- Use the `Version` column, not `ProvisioningState`. On a Service Fabric classic node type in `Automatic` mode, every instance has been seen to report `Updating` for the whole update, although only one upgrade domain is replaced at a time.
+- The OS upgrade history (`Get-AzVmss -OSUpgradeHistory`) does not record it. The offer change is applied as a scale set model update, not as a rolling OS upgrade, so an empty history does not mean the change failed.
+- With Azure CLI, `az vmss get-instance-view --instance-id <instance id>` reports the build the guest is running as `osVersion`.
+
 Changing the offer does not turn automatic OS image upgrade on or off. If it was enabled with version `latest`, confirm it is still enabled and it continues on the new offer. If it was disabled or the version is pinned, keep using your patching process or enable it separately.
 
 ## Security updates missing on the old offer
@@ -308,4 +325,4 @@ For Windows Server 2022 the November 2026 update (KB5131090, build `20348.5870`)
 
 ## Keywords
 
-Windows Server 2022 scale set not patching, VMSS automatic OS image upgrade not upgrading, Service Fabric node type OS image, missing November 2026 security update, KB5131090, KB5136487, 20348.5773, 20348.5870, 20348.5873, windowsserver2022, WindowsServer offer, .NET 6 image deprecation, rolling upgrade targets old version.
+Windows Server 2022 scale set not patching, VMSS automatic OS image upgrade not upgrading, Service Fabric node type OS image, missing November 2026 security update, KB5131090, KB5136487, 20348.5773, 20348.5870, 20348.5873, windowsserver2022, WindowsServer offer, .NET 6 image deprecation, rolling upgrade targets old version, az vm image list partial name match, OS upgrade history empty after offer change.
