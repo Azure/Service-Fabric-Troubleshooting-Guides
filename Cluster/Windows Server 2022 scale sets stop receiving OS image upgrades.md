@@ -13,6 +13,7 @@ Use this TSG for any Azure virtual machine scale set that runs a Windows Server 
 - An Azure CLI listing of image versions for the old offer appears to include the newer builds. It does not; see [Azure CLI matches partial names](#azure-cli-matches-partial-names).
 - Setting the image version to a newer build on the old offer fails with `PlatformImageNotFound`: `The platform image 'MicrosoftWindowsServer:WindowsServer:2022-datacenter:20348.5870.261110' is not available.`
 - On the `2022-datacenter-core` SKU, automatic OS image upgrade has been seen to fail with the same `PlatformImageNotFound` error for a November 2026 version on the old offer. It appears as a failed entry in the OS upgrade history.
+- Azure Advisor lists the scale set under the reliability recommendation **Upgrade your VMSS to alternative image SKU**. See [Azure Advisor](#azure-advisor).
 - The scale set, the activity log and, for Service Fabric, the cluster may show no error related to the missing update.
 
 ## Cause
@@ -52,7 +53,7 @@ The mitigation is the same in every case: change the offer to `windowsserver2022
 
 ### Notification
 
-Subscriptions using the retired images were notified through Azure Service Health. Follow the scope and dates in the advisory for your subscription.
+Subscriptions that used the retired images when the retirement was announced were notified through Azure Service Health. Follow the scope and dates in the advisory for your subscription.
 
 | | |
 | --- | --- |
@@ -60,9 +61,22 @@ Subscriptions using the retired images were notified through Azure Service Healt
 | Title | Deprecation notice: Migrate to new Microsoft Marketplace Windows Server 2022 images by 9 June 2026 |
 | Published | March 19, 2026; last updated May 28, 2026 |
 | Where to find it | Azure portal > **Service Health** > **Health advisories** |
-| Also sent as | Email to subscription Owner and Account Admin roles, and an Azure Advisor recommendation |
+| Also sent as | Email to subscription Owner and Account Admin roles |
 
 If nobody on your team saw it, check who holds those roles on the subscription. To notify more people of future advisories, create a Service Health alert with an action group.
+
+The advisory is listed only in the subscriptions it was sent to. A subscription that first deployed the old images after the advisory was last updated may not have it: Service Health does not list it, and a lookup by tracking ID returns `TrackingIdNotFound`. That does not mean the subscription is unaffected. Use Azure Advisor or the image reference check below instead.
+
+#### Azure Advisor
+
+Azure Advisor flags each scale set that runs the old images, including scale sets created after the advisory. Allow up to a day for a new scale set to appear.
+
+In the Azure portal, open **Advisor** > **Reliability** and select **Upgrade your VMSS to alternative image SKU** (impact **High**). **Impacted resources** lists each scale set with its image publisher, offer, SKU and version, the status `ScheduledForDeprecation` and the deprecation date. The recommendation does not show the Service Health tracking ID.
+
+> [!IMPORTANT]
+> The recommendation identifies the affected scale sets, but its remediation text does not fit this retirement. As seen in December 2026, the title asks for a different SKU, and **Recommended Alternative** points to the latest version of the same image, `MicrosoftWindowsServer:WindowsServer:2022-datacenter:latest`, which is the October 2026 build. Keep the SKU name and change the offer to `windowsserver2022` as described in [Mitigation](#mitigation).
+
+After the offer is changed, Advisor can take up to a day to move the scale set to **Completed**.
 
 ## Confirm that this TSG applies
 
@@ -90,7 +104,7 @@ Version   : latest
 
 This TSG applies if `Publisher` is `MicrosoftWindowsServer`, `Offer` is `WindowsServer` and `Sku` starts with `2022-`.
 
-In the Azure portal, open the scale set and select **Settings** > **Operating system**. **Image reference** shows the publisher, offer, SKU and version. The portal shows no deprecation warning for the old offer.
+In the Azure portal, open the scale set and select **Settings** > **Operating system**. **Image reference** shows the publisher, offer, SKU and version. This page shows no deprecation warning for the old offer; Azure Advisor does, see [Azure Advisor](#azure-advisor).
 
 To find every affected scale set in your subscriptions, run this query in Azure Resource Graph Explorer:
 
@@ -325,4 +339,4 @@ For Windows Server 2022 the November 2026 update (KB5131090, build `20348.5870`)
 
 ## Keywords
 
-Windows Server 2022 scale set not patching, VMSS automatic OS image upgrade not upgrading, Service Fabric node type OS image, missing November 2026 security update, KB5131090, KB5136487, 20348.5773, 20348.5870, 20348.5873, windowsserver2022, WindowsServer offer, .NET 6 image deprecation, rolling upgrade targets old version, az vm image list partial name match, OS upgrade history empty after offer change.
+Windows Server 2022 scale set not patching, VMSS automatic OS image upgrade not upgrading, Service Fabric node type OS image, missing November 2026 security update, KB5131090, KB5136487, 20348.5773, 20348.5870, 20348.5873, windowsserver2022, WindowsServer offer, .NET 6 image deprecation, rolling upgrade targets old version, az vm image list partial name match, OS upgrade history empty after offer change, Azure Advisor Upgrade your VMSS to alternative image SKU, ScheduledForDeprecation, Service Health tracking ID 8PJS-_48 TrackingIdNotFound.
