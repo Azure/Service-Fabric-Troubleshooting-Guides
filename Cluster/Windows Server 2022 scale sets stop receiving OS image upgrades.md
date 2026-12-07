@@ -263,7 +263,7 @@ When the command returns depends on the upgrade policy mode:
 
 - `Automatic`: the command waits until every instance has been updated, which can take hours (142 minutes for a five-node Service Fabric node type in testing).
 - `Manual`: the command returns `Succeeded` in seconds after updating only the model. Every instance stays on the old image with `LatestModelApplied` `False` until you run `Update-AzVmssInstance` for it. A `Succeeded` result does not mean the instances were upgraded; check them with the validation step below.
-- `Rolling`: not tested.
+- `Rolling`: the change is applied in batches; when the command returns was not verified.
 
 Closing the session does not stop an update in progress. To get the prompt back, add `-AsJob`; with `az vmss update`, add `--no-wait`.
 
@@ -271,7 +271,7 @@ There is no automatic rollback. Setting the offer back replaces the OS disks aga
 
 ### Service Fabric classic clusters
 
-On a node type that meets the prerequisites above, Service Fabric coordinates the update one upgrade domain at a time and approves each node before it restarts. This also applies when the upgrade policy mode is `Automatic`. Nodes that share an upgrade domain are replaced together. How long it takes depends on workload health, replica movement and repair task progress; plan for several hours. As a reference, two Silver node types with five upgrade domains, one with five nodes and one with seven, each took about two and a half hours, or roughly 30 minutes per upgrade domain.
+On a node type that meets the prerequisites above, Service Fabric coordinates the update one upgrade domain at a time and approves each node before it restarts. Nodes that share an upgrade domain are replaced together. How long it takes depends on workload health, replica movement and repair task progress; plan for several hours. As a reference, two Silver node types with five upgrade domains, one with five nodes and one with seven, each took about two and a half hours, or roughly 30 minutes per upgrade domain.
 
 If a node stays in `Disabling`, Service Fabric is waiting for a safety check, usually a replica that cannot move or a pending repair task. Nothing is forced. See [Troubleshoot service fabric repair jobs using sfx](./Troubleshoot%20service%20fabric%20repair%20jobs%20using%20sfx.md).
 
@@ -307,7 +307,7 @@ Get-AzServiceFabricManagedNodeType -ResourceGroupName $resourceGroupName -Cluste
     Format-List Name, ProvisioningState, VMImageOffer, VMImageSku, VMImageVersion
 ```
 
-If you deploy the cluster from an ARM template or Bicep, set `vmImageOffer` to `windowsserver2022` on each `Microsoft.ServiceFabric/managedClusters/nodeTypes` resource as well, or the next deployment sets it back. In the portal the same setting is **Node types** > the node type > **OS Image**.
+If you deploy the cluster from an ARM template or Bicep, set `vmImageOffer` to `windowsserver2022` on each `Microsoft.ServiceFabric/managedClusters/nodeTypes` resource as well, or the next deployment sets it back. The portal also shows the image under **Node types** > the node type > **OS Image**; changing the offer from the portal was not verified.
 
 See [Service Fabric managed cluster node types](https://learn.microsoft.com/azure/service-fabric/how-to-managed-cluster-modify-node-type#modify-the-os-sku-for-a-node-type) and [How to Configure Service Fabric Managed Cluster Automatic OS Image Upgrade](../Deployment/How%20to%20Configure%20Service%20Fabric%20Managed%20Cluster%20Automatic%20OS%20Image%20Upgrade.md).
 
@@ -326,6 +326,8 @@ InstanceId Offer             Version           LatestModelApplied ProvisioningSt
 ```
 
 `Updating` means the replacement has not finished. For Service Fabric, confirm in Service Fabric Explorer that every node is up and the cluster is healthy.
+
+For a Service Fabric managed cluster, use the node type check in [Change the offer on a Service Fabric managed cluster](#change-the-offer-on-a-service-fabric-managed-cluster) instead: the change is complete when `ProvisioningState` is `Succeeded` and `VMImageOffer` is `windowsserver2022`, and Service Fabric Explorer shows every node up and the cluster healthy.
 
 To follow the change while it runs:
 
