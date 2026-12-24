@@ -5,6 +5,8 @@ Use this TSG for any Azure virtual machine scale set that runs a Windows Server 
 > [!WARNING]
 > The mitigation applies a different OS image, which replaces the OS disk of every instance and can cause downtime or data loss. Resolve application runtime dependencies, protect required data, and review the upgrade policy before you change anything. Service Fabric managed clusters use a separate procedure.
 
+If OS image upgrades succeed but software installed after provisioning is missing security updates, see [Automatic OS Image Upgrade may leave customer-installed software unpatched](./Automatic%20OS%20Image%20Upgrade%20may%20leave%20customer-installed%20software%20unpatched.md).
+
 ## Symptoms
 
 - Instances remain on OS build `20348.5773` although `20348.5870` (November 10, 2026) and later builds have been released.
