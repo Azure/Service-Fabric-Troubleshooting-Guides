@@ -28,6 +28,10 @@ This contains the Cluster related TSG's surfaced in the Azure Portal during supp
 ### **Deployments**
 * [Why do cluster upgrades take so long](./Why%20do%20cluster%20upgrades%20take%20so%20long.md)
 
+### **OS Servicing**
+
+* [Automatic OS Image Upgrade may leave customer-installed software unpatched](./Automatic%20OS%20Image%20Upgrade%20may%20leave%20customer-installed%20software%20unpatched.md)
+
 ### **Nodes**
 * [How to Fix one missing seed node](./How%20to%20Fix%20one%20missing%20seed%20node.md)
 * [Issues caused by Deallocating a VMSS](./Issues%20caused%20by%20Deallocating%20a%20VMSS.md)
